@@ -118,7 +118,7 @@ const SectionCommunity = () => {
             animate={hover ? { scale: 1.1, rotate: -5 } : { scale: 1 }}
             className="p-6 md:mr-4"
           >
-            <Image src="/club-pixel-logo.png" alt="" width={130} height={58} />
+            <Image src="/club-etec-logo.png" alt="Club ETEC" width={130} height={59} />
           </motion.div>
         </motion.div>
       </motion.div>

@@ -25,7 +25,7 @@ const SectionAbout = () => {
               <strong>
                 &quot;La Asociación Civil Unión 20 de Agosto&quot;
               </strong>
-              , y tiene su origen en un proyecto de tratamiento de RAAES
+              , y tiene su origen en un proyecto de tratamiento de RAEEs
               (residuos de aparatos eléctricos y electrónicos).
             </p>
           </FadeInAnimation>

@@ -163,6 +163,14 @@ const SectionSponsors = () => {
             className="grayscale-0 hover:grayscale"
           />
         </Link>
+
+        <Image
+          src="/sponsors/rise-freegamer.png"
+          alt="Rise Freegamer"
+          width={225}
+          height={225}
+          className="grayscale-0 hover:grayscale"
+        />
       </div>
     </section>
   );

@@ -1,11 +1,50 @@
 <?php
+/* =========================================================
+   CREDENCIALES DEL PANEL
+   No viven en el repo (es público). Se leen de un archivo FUERA del
+   webroot: en el server, ~/etec-admin-config.php (al lado de public_html).
+   Formato:
+     <?php return ['user' => 'admin', 'pass_hash' => '<password_hash(...)>'];
+   Generar el hash con:
+     php -r 'echo password_hash("LA_CLAVE", PASSWORD_DEFAULT), "\n";'
+   Para probar local: crear etec-admin-config.php en la raiz del repo (esta en .gitignore).
+   ========================================================= */
+$CONFIG_FILE = dirname(__DIR__, 2) . '/etec-admin-config.php';
+$config = is_file($CONFIG_FILE) ? require $CONFIG_FILE : null;
+
+header('X-Frame-Options: DENY');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+
+if (!is_array($config) || empty($config['user']) || empty($config['pass_hash'])) {
+    http_response_code(503);
+    exit('Panel deshabilitado: falta la configuración de credenciales en el server.');
+}
+
+session_set_cookie_params([
+    'lifetime' => 0,
+    'path'     => '/admin/',
+    'secure'   => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+    'httponly' => true,
+    'samesite' => 'Strict',
+]);
+session_name('etec_admin');
 session_start();
 
-/* =========================================================
-   CREDENCIALES DEL PANEL  (cambiá estos valores)
-   ========================================================= */
-const ADMIN_USER = 'admin';
-const ADMIN_PASS = 'EspacioTec2026!';
+if (empty($_SESSION['csrf'])) {
+    $_SESSION['csrf'] = bin2hex(random_bytes(32));
+}
+$csrf_ok = hash_equals($_SESSION['csrf'], (string)($_POST['csrf'] ?? ''));
+
+/* Limite de intentos de login por IP (5 fallidos -> 15 minutos bloqueado). */
+const MAX_INTENTOS = 5;
+const BLOQUEO_SEG  = 900;
+$THROTTLE_FILE = sys_get_temp_dir() . '/etec_admin_' . hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '') . '.json';
+function throttle_read($f) {
+    $t = is_file($f) ? json_decode((string)file_get_contents($f), true) : null;
+    if (!is_array($t) || time() - ($t['desde'] ?? 0) > BLOQUEO_SEG) $t = ['n' => 0, 'desde' => time()];
+    return $t;
+}
 
 /* Archivo de datos: vive en public_html/data/ (fuera del build,
    para que los deploys no lo sobreescriban). */
@@ -29,8 +68,9 @@ function load_horario($file, $defaults) {
 $msg = '';
 $error = '';
 
-/* ==== LOGOUT ==== */
-if (isset($_GET['logout'])) {
+/* ==== LOGOUT (por POST con CSRF, para que un link ajeno no lo dispare) ==== */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'logout' && $csrf_ok) {
+    $_SESSION = [];
     session_destroy();
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
     exit;
@@ -38,9 +78,19 @@ if (isset($_GET['logout'])) {
 
 /* ==== LOGIN ==== */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login') {
-    if (hash_equals(ADMIN_USER, $_POST['user'] ?? '') && hash_equals(ADMIN_PASS, $_POST['pass'] ?? '')) {
+    $t = throttle_read($THROTTLE_FILE);
+    if ($t['n'] >= MAX_INTENTOS) {
+        $error = 'Demasiados intentos. Probá de nuevo en 15 minutos.';
+    } elseif ($csrf_ok
+        && hash_equals((string)$config['user'], (string)($_POST['user'] ?? ''))
+        && password_verify((string)($_POST['pass'] ?? ''), $config['pass_hash'])) {
+        @unlink($THROTTLE_FILE);
+        session_regenerate_id(true);
         $_SESSION['auth'] = true;
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
     } else {
+        $t['n']++;
+        @file_put_contents($THROTTLE_FILE, json_encode($t), LOCK_EX);
         $error = 'Usuario o contraseña incorrectos.';
     }
 }
@@ -52,9 +102,14 @@ if ($auth && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') =
     $dias  = trim($_POST['dias'] ?? '');
     $desde = trim($_POST['desde'] ?? '');
     $hasta = trim($_POST['hasta'] ?? '');
+    $hora  = '/^([01]\d|2[0-3]):[0-5]\d$/';
 
-    if ($dias === '' || $desde === '' || $hasta === '') {
+    if (!$csrf_ok) {
+        $error = 'La sesión expiró. Recargá la página e intentá de nuevo.';
+    } elseif ($dias === '' || $desde === '' || $hasta === '') {
         $error = 'Completá todos los campos.';
+    } elseif (mb_strlen($dias) > 80 || !preg_match($hora, $desde) || !preg_match($hora, $hasta)) {
+        $error = 'Datos inválidos: los días hasta 80 caracteres y las horas en formato HH:MM.';
     } else {
         if (!is_dir($DATA_DIR)) @mkdir($DATA_DIR, 0755, true);
         $data = ['dias' => $dias, 'desde' => $desde, 'hasta' => $hasta];
@@ -176,7 +231,7 @@ function e($s) { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
             display: flex; justify-content: space-between; align-items: center;
             margin-bottom: 20px;
         }
-        .logout { font-size: 13px; color: var(--muted); text-decoration: none; }
+        .logout { width: auto; margin: 0; padding: 0; background: none; font-size: 13px; font-weight: 400; color: var(--muted); }
         .logout:hover { color: var(--accent); }
         @media (max-width: 420px) {
             .card { padding: 24px; }
@@ -200,6 +255,7 @@ function e($s) { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
         <?php if (!$auth): ?>
             <form method="post" autocomplete="off">
                 <input type="hidden" name="action" value="login">
+                <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
                 <label for="user">Usuario</label>
                 <input type="text" id="user" name="user" required autofocus>
                 <label for="pass">Contraseña</label>
@@ -209,10 +265,15 @@ function e($s) { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8'); }
         <?php else: ?>
             <div class="topbar">
                 <strong>Horario del museo</strong>
-                <a class="logout" href="?logout=1">Salir</a>
+                <form method="post" style="margin:0">
+                    <input type="hidden" name="action" value="logout">
+                    <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
+                    <button type="submit" class="logout">Salir</button>
+                </form>
             </div>
             <form method="post">
                 <input type="hidden" name="action" value="save">
+                <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
                 <label for="dias">Días de apertura</label>
                 <input type="text" id="dias" name="dias" value="<?= e($h['dias']) ?>" required>
                 <div class="row">

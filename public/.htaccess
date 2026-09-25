@@ -35,3 +35,18 @@
   ExpiresByType image/webp "access plus 1 hour"
   ExpiresByType image/svg+xml "access plus 1 hour"
 </IfModule>
+
+# === Seguridad ===
+# Sin listado de carpetas.
+Options -Indexes
+
+# Bloquear archivos que nunca deben servirse: logs, configs, backups, dumps,
+# restos de deploy y dotfiles (.env, .git, .user.ini, .htaccess_a, etc).
+<FilesMatch "(^\.|^error_log$|\.(log|ini|sql|bak|old|orig|swp|pho|env)$|^out\.zip$|^deploy-.*\.zip$)">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
